@@ -25,6 +25,12 @@ function resolve_runfile() {
     fi
   fi
 
+  candidate="$0.runfiles/${runfiles_path}"
+  if [[ -e "$candidate" ]]; then
+    realpath "$candidate"
+    return 0
+  fi
+
   for manifest in \
     "${RUNFILES_MANIFEST_FILE:-}" \
     "$0.runfiles_manifest" \
