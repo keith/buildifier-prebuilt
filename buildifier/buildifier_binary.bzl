@@ -18,6 +18,7 @@ def _buildifier_binary(ctx):
             "{TOOL_NAME}": "buildifier",
             "{TOOL_FILENAME}": buildifier.basename,
             "{TOOL_SHORT_PATH}": buildifier.short_path,
+            "{WORKSPACE_NAME}": ctx.workspace_name,
         },
         is_executable = True,
     )

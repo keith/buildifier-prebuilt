@@ -34,15 +34,11 @@ source "${unittest_bash}" || exit 1
 
 # MARK - Setup Workspace
 
-# Global variable
-__wsdir=0
-
 function create_bazelrc() {
     wsdir=$1
     cat >"${wsdir}/.bazelrc" << EOF
 common --enable_bzlmod
 common --noenable_workspace
-startup --windows_enable_symlinks
 common --noshow_progress
 EOF
 }
@@ -145,26 +141,25 @@ EOF
 }
 
 function create_simple_workspace() {
-    buildifier_dir=$(parent_source_dir)
-    __wsdir=${1:-testws_${RANDOM}}
+    local buildifier_dir workspace
+    buildifier_dir=$(dirname "$(native_path "$(rlocation "_main/MODULE.bazel")")")
+    workspace="${TEST_TMPDIR}/${1:-testws_${RANDOM}}"
 
-    echo "create_simple_workspace in $(pwd)/${__wsdir}"
+    echo "create_simple_workspace in ${workspace}"
     echo "new workspace references buildifier module in ${buildifier_dir}"
-    mkdir -p "${__wsdir}"
+    mkdir -p "${workspace}"
 
-    create_bazelrc "${__wsdir}"
-    create_module_file "${__wsdir}" "${buildifier_dir}"
-    create_workspace_file "${__wsdir}" "${buildifier_dir}"
-    create_build_file "${__wsdir}/BUILD"
-    cd "${__wsdir}"
+    create_bazelrc "${workspace}"
+    create_module_file "${workspace}" "${buildifier_dir}"
+    create_workspace_file "${workspace}" "${buildifier_dir}"
+    create_build_file "${workspace}/BUILD"
+    cd "${workspace}"
 }
 
 function tear_down() {
     # TEST_log is initialized by the sourced unittest framework.
     # shellcheck disable=SC2154
     bazel shutdown >>"${TEST_log}" 2>&1
-    cd ..
-    rm -rf "${__wsdir}"
 }
 
 # MARK - Test Utilities
@@ -187,24 +182,6 @@ function is_windows() {
         ;;
     esac
     return 1
-}
-
-function parent_source_dir() {
-    # this gives the source workspace in norunfiles mode (read MANIFEST)
-    parent_ws1=$(dirname "$(rlocation "_main/WORKSPACE")")
-    if [[ ! -f WORKSPACE ]]; then
-        echo "$parent_ws1"
-        return
-    fi
-    # this gives the source workspace in runfiles mode (follow symlink)
-    parent_ws2=$(dirname "$(native_path "$(realpath WORKSPACE)")")
-    # pick the shorter result. Is there a canonical way to do this?
-    if [[ ${#parent_ws1} -lt ${#parent_ws2} ]]; then
-        parent_dir=$parent_ws1
-    else
-        parent_dir=$parent_ws2
-    fi
-    echo "$parent_dir"
 }
 
 function issue_in_file() {
@@ -372,6 +349,28 @@ function test_buildifier_test_rejects_unformatted_build() {
 
     expect_log "//:buildifier\.test.*FAILED" "buildifier.test did not report a test failure"
     expect_log "$(issue_in_file BUILD)" "deliberate buildifier issue in BUILD not found"
+}
+
+function test_buildifier_test_with_windows_manifest() {
+    if ! is_windows; then
+        return 0
+    fi
+
+    create_simple_workspace >"${TEST_log}"
+    cat >>BUILD <<'EOF'
+buildifier_test(name = "empty")
+buildifier_test(name = "declared", srcs = ["declared source.bzl"])
+EOF
+    echo 'value=1' >'declared source.bzl'
+    if env -u BUILD_WORKSPACE_DIRECTORY bazel --nowindows_enable_symlinks test --noenable_runfiles --test_output=errors \
+        //:declared >>"${TEST_log}" 2>&1; then
+        fail "buildifier passed an unformatted declared source"
+    fi
+    expect_log 'value = 1' "buildifier did not show the expected formatting change"
+
+    echo 'value = 1' >'declared source.bzl'
+    env -u BUILD_WORKSPACE_DIRECTORY bazel --nowindows_enable_symlinks test --noenable_runfiles --test_output=errors \
+        //:declared //:empty >>"${TEST_log}" 2>&1 || fail "buildifier failed with manifest-only runfiles"
 }
 
 function test_buildifier_check_with_runfiles() {
