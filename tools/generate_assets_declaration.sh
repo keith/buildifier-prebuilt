@@ -12,7 +12,7 @@ readonly version="$1"
 assets=()
 
 for binary in buildifier buildozer; do
-  for os in darwin linux windows; do
+  for os in darwin freebsd linux windows; do
     for arch in amd64 arm64 riscv64 s390x; do
       filename=$binary-$os-$arch
       if [[ "$os" == "windows" ]]; then
@@ -27,7 +27,16 @@ for binary in buildifier buildozer; do
         continue
       fi
 
+      if [[ "$os" == "freebsd" && "$arch" == "riscv64" ]]; then
+        continue
+      fi
+
       if [[ "$os" != "linux" && "$arch" == "s390x" ]]; then
+        continue
+      fi
+
+      # Skip versions prior to 10.3.0 for freebsd
+      if [[ "$os" == "freebsd" && $(printf '%s\n' "${version#v}" "10.3.0" | sort -V | head -n1) != "10.3.0" ]]; then
         continue
       fi
 
@@ -61,7 +70,7 @@ buildifier_prebuilt_register_toolchains(
     assets = buildtools_assets(
         version = "$version",
         names = ["buildifier", "buildozer"],
-        platforms = ["darwin", "linux", "windows"],
+        platforms = ["darwin", "freebsd", "linux", "windows"],
         arches = ["amd64", "arm64", "riscv64", "s390x"],
         sha256_values = {
 $(printf '%s\n' "${assets[@]}")

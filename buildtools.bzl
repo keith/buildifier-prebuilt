@@ -6,7 +6,7 @@ load("@bazel_skylib//lib:new_sets.bzl", "sets")
 load("@bazel_skylib//lib:types.bzl", "types")
 
 _TOOL_NAMES = ["buildifier", "buildozer"]
-_TYPICAL_PLATFORMS = ["windows", "darwin", "linux"]
+_TYPICAL_PLATFORMS = ["windows", "darwin", "freebsd", "linux"]
 _TYPICAL_ARCHES = ["amd64", "arm64", "riscv64", "s390x"]
 _VALID_TOOL_NAMES = sets.make(_TOOL_NAMES)
 
@@ -161,6 +161,8 @@ _DEFAULT_ASSETS = _create_assets(
     sha256_values = {
         "buildifier_darwin_amd64": "3a1d2225c7f7c98a0056b854b6bb7dd284d26dc100f49ccdbbc3a68365fcf38c",
         "buildifier_darwin_arm64": "acd6c073fe7fba522e01493d624bef9ce10fb9792fc49edf8447a8e17983b2ac",
+        "buildifier_freebsd_amd64": "65cb72bc979a6eead29b7a6f8fc513eb99981a463132a23309eabf22720d13f2",
+        "buildifier_freebsd_arm64": "5541ad4377aa5febe30acafc37098da3c1bf7217ed4b8cc937e114e0ca6e55d5",
         "buildifier_linux_amd64": "5593d3228f4b1d81a43d6f9672dccd9c09bb760352e5c990250475f03f541e0a",
         "buildifier_linux_arm64": "fd1aac1714bd0beb9a905b780151e305ec550f0acf2e039677015f06703dea25",
         "buildifier_linux_riscv64": "20eee3a28cd1b80db5b379be933957144bb07271188fe861fd7efb45b9dff8bc",
@@ -169,6 +171,8 @@ _DEFAULT_ASSETS = _create_assets(
         "buildifier_windows_arm64": "bfe33b852eec55b5e2903effb036d78cd10c3e5dd070376ad9434719eef1f6de",
         "buildozer_darwin_amd64": "0b5b76e2482cae9210802f4b81f0ffcbc265872a46791bd4454e525710ed5ef2",
         "buildozer_darwin_arm64": "ee09954b64d60a7fc489fc03127e692f9024f8a6802496cc623c9e5a5a0f4a65",
+        "buildozer_freebsd_amd64": "950e782ceeb12c8a28fd0a866f80798fc1089970b24afe8271e1220093729fe2",
+        "buildozer_freebsd_arm64": "67996a544574e5d8ef8925b5dbfa20f21fc976b5b31c2e98ff73af176c701d8f",
         "buildozer_linux_amd64": "6416c0ef84c22bfc13c53ef4d3f26af3340cee0d3d34c6a1fa6837222f5e70c4",
         "buildozer_linux_arm64": "5b3d72a9056448a1de09fa5cd1c788eaaa5ff4287b26aee2604b5fb5665fd78b",
         "buildozer_linux_riscv64": "4c0f5280aace956221d43a48937e00164df5e7fa644057eaff5531328224cbe8",
