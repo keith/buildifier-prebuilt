@@ -22,9 +22,10 @@ sh_test(
     name = "version_test",
     srcs = ["version_test.sh"],
     args = [
-        "$(location @buildifier_prebuilt//:buildozer)",
+        "$(rlocationpath @buildifier_prebuilt//:buildozer)",
     ],
     data = [
         "@buildifier_prebuilt//:buildozer",
     ],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
 )

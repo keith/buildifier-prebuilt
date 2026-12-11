@@ -4,8 +4,11 @@ This module contains factory methods for simple rule and implementation generati
 
 load("@bazel_skylib//lib:shell.bzl", "shell")
 
+def _powershell_literal(value):
+    return "'%s'" % value.replace("'", "''")
+
 def _powershell_array_literal(values):
-    return ", ".join(["'%s'" % value.replace("'", "''") for value in values])
+    return ", ".join([_powershell_literal(value) for value in values])
 
 def buildifier_attr_factory(*, test_rule):
     """
@@ -126,9 +129,6 @@ def buildifier_impl_factory(ctx, *, test_rule):
     if ctx.attr.diff_command:
         args.append("-diff_command=%s" % ctx.attr.diff_command)
 
-    if ctx.attr.add_tables:
-        args.append("-add_tables=%s" % ctx.file.add_tables.path)
-
     if not test_rule and ctx.attr.disabled_rewrites:
         args.append("-buildifier_disable={}".format(",".join(ctx.attr.disabled_rewrites)))
 
@@ -155,6 +155,9 @@ def buildifier_impl_factory(ctx, *, test_rule):
     out_ext = ".bash" if runner.label.name.endswith(".bash.template") else ".bat"
     out_file = ctx.actions.declare_file(ctx.label.name + out_ext)
 
+    if ctx.file.add_tables and out_ext == ".bash":
+        args.append("-add_tables=%s" % ctx.file.add_tables.path)
+
     scan_workspace = not test_rule or ctx.attr.no_sandbox
     source_files = [] if scan_workspace else [file.short_path for file in ctx.files.srcs]
 
@@ -163,12 +166,16 @@ def buildifier_impl_factory(ctx, *, test_rule):
         "{BUILDIFIER_SHORT_PATH}": shell.quote(buildifier.short_path) if out_ext == ".bash" else buildifier.short_path,
         "{EXCLUDE_PATTERNS}": exclude_patterns_str,
         "{FORMAT}": ctx.attr.format,
+        "{POWERSHELL_ADD_TABLES}": _powershell_literal(ctx.file.add_tables.short_path if ctx.file.add_tables else ""),
         "{POWERSHELL_ARGS}": _powershell_array_literal(args),
+        "{POWERSHELL_BUILDIFIER}": _powershell_literal(buildifier.short_path),
         "{POWERSHELL_EXCLUDE_PATTERNS}": _powershell_array_literal(ctx.attr.exclude_patterns),
+        "{POWERSHELL_WORKSPACE}": _powershell_literal(ctx.file.workspace.short_path if test_rule and ctx.attr.no_sandbox else ""),
         "{SCAN_WORKSPACE}": "$true" if scan_workspace else "$false",
         "{SOURCE_FILES}": _powershell_array_literal(source_files),
         "{VERBOSE}": str(ctx.attr.verbose).lower(),
         "{WORKSPACE}": workspace,
+        "{WORKSPACE_NAME}": ctx.workspace_name,
     }
     ctx.actions.expand_template(
         template = runner.files.to_list()[0],
