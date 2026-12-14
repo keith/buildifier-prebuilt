@@ -4,11 +4,12 @@ sh_test(
     name = "binary_runner_test",
     srcs = ["binary_runner_test.sh"],
     args = [
-        "$(location //:buildifier)",
-        "$(location //:buildozer)",
+        "$(rlocationpath //:buildifier)",
+        "$(rlocationpath //:buildozer)",
     ],
     data = [
         "//:buildifier",
         "//:buildozer",
     ],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
 )

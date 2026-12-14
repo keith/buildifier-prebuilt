@@ -1,44 +1,40 @@
 @echo off
-setlocal EnableDelayedExpansion
+setlocal DisableDelayedExpansion
 
-set "TOOL_NAME={TOOL_NAME}"
-set "TOOL_FILENAME={TOOL_FILENAME}"
-set "TOOL_SHORT_PATH={TOOL_SHORT_PATH}"
+set "short_path={TOOL_SHORT_PATH}"
+set "runfile={WORKSPACE_NAME}/%short_path%"
+if "%short_path:~0,3%"=="../" set "runfile=%short_path:~3%"
 
-REM When runfiles are enabled, the tool is available through its short path.
-set "tool_path=%TOOL_SHORT_PATH:/=\%"
-for %%I in ("!tool_path!") do set "tool_path=%%~fI"
+set "tool_path=%short_path:/=\%"
+if exist "%tool_path%" goto found
 
-REM Otherwise, locate the tool through the runfiles manifest.
-if not exist "!tool_path!" (
-    set "manifest_path=%RUNFILES_MANIFEST_FILE%"
-    if defined manifest_path if not exist "!manifest_path!" set "manifest_path="
-    if not defined manifest_path if exist "%~f0.runfiles_manifest" set "manifest_path=%~f0.runfiles_manifest"
-    if not defined manifest_path if exist "%~f0.exe.runfiles_manifest" set "manifest_path=%~f0.exe.runfiles_manifest"
-    if not defined manifest_path if exist "MANIFEST" set "manifest_path=MANIFEST"
-    if not defined manifest_path if exist "..\MANIFEST" set "manifest_path=..\MANIFEST"
-
-    if defined manifest_path (
-        for /F "tokens=1,* delims= " %%F IN ('findstr /l /c:"!TOOL_FILENAME!" "!manifest_path!"') DO (
-            set "tool_path=%%G"
-        )
+for %%D in ("%RUNFILES_DIR%" "%TEST_SRCDIR%" "%~f0.runfiles") do (
+    if not "%%~D"=="" if exist "%%~D\%runfile:/=\%" (
+        set "tool_path=%%~D\%runfile:/=\%"
+        goto found
     )
 )
 
-if not exist "!tool_path!" (
-    echo Unable to locate !TOOL_NAME! runfile: !TOOL_SHORT_PATH! 1>&2
-    exit /b 1
+REM Manifest entries whose key contains spaces start with a space and escape each space as \s.
+set "key=%runfile%"
+if not "%key: =%"=="%key%" set "key= %runfile: =\s%"
+for %%M in ("%RUNFILES_MANIFEST_FILE%" "%~f0.runfiles_manifest" "%~f0.exe.runfiles_manifest" "%RUNFILES_DIR%\MANIFEST" "%TEST_SRCDIR%\MANIFEST" "MANIFEST" "..\MANIFEST") do (
+    if exist "%%~M" for /f "tokens=1,*" %%K in ('findstr /b /l /c:"%key% " "%%~fM"') do (
+        set "tool_path=%%L"
+        goto found
+    )
 )
 
+echo Unable to locate {TOOL_NAME} runfile: "%runfile%" 1>&2
+exit /b 1
+
+:found
+for %%I in ("%tool_path%") do set "tool_path=%%~fI"
 set "working_directory=%BUILD_WORKSPACE_DIRECTORY%"
 if defined BUILD_WORKING_DIRECTORY set "working_directory=%BUILD_WORKING_DIRECTORY%"
 if defined working_directory (
-    cd /d "!working_directory!"
-    if errorlevel 1 (
-        echo Unable to change working directory: !working_directory! 1>&2
-        exit /b 1
-    )
+    cd /d "%working_directory%" || exit /b 1
 )
 
-"!tool_path!" %*
-exit /b !ERRORLEVEL!
+"%tool_path%" %*
+exit /b %ERRORLEVEL%

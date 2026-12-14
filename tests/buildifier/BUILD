@@ -5,7 +5,7 @@ sh_test(
     size = "large",
     srcs = ["buildifier_test.sh"],
     data = [
-        "//:WORKSPACE",
+        "//:local_repository_files",
         "//tests/unittest",
         "@bazel_tools//tools/bash/runfiles",
         "@buildifier_prebuilt//buildifier",

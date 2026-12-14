@@ -3,7 +3,6 @@ common --enable_platform_specific_config
 common --check_direct_dependencies=off
 
 common:linux --repo_env=CC=clang
-common:windows --enable_runfiles
 build:windows --deleted_packages=examples/bzlmod,examples/bzlmod_specify_assets,examples/simple,examples/specify_assets,release
 query:windows --deleted_packages=examples/bzlmod,examples/bzlmod_specify_assets,examples/simple,examples/specify_assets,release
 
@@ -35,6 +34,3 @@ common --enable_bzlmod
 
 # Only load the mirror config in the root workspace; examples also test Bazel 7.
 try-import %workspace%/.bazelrc.mirrors
-
-# Enable symlinks on windows
-startup --windows_enable_symlinks

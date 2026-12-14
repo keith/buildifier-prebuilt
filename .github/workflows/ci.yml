@@ -35,6 +35,13 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: bazelisk test //...
+    - name: Test Windows launchers with copied runfiles
+      if: runner.os == 'Windows'
+      shell: bash
+      run: >
+        bazelisk --nowindows_enable_symlinks test --enable_runfiles
+        --test_filter=test_buildifier_test_with_windows_manifest
+        //tests/binary_runner:binary_runner_test //tests/buildifier:buildifier_test
     - name: Execute Integration Tests
       shell: bash
       # Bazel-in-Bazel still has issues with runfiles

@@ -18,6 +18,7 @@ def _buildozer_binary(ctx):
             "{TOOL_NAME}": "buildozer",
             "{TOOL_FILENAME}": buildozer.basename,
             "{TOOL_SHORT_PATH}": buildozer.short_path,
+            "{WORKSPACE_NAME}": ctx.workspace_name,
         },
         is_executable = True,
     )

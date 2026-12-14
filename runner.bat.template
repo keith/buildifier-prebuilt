@@ -1,132 +1,130 @@
+<# : Batch launcher. PowerShell reads this file as a script, so cmd.exe never parses runfile paths.
 @echo off
 setlocal DisableDelayedExpansion
-
-set "BUILDIFIER_SHORT_PATH={BUILDIFIER_SHORT_PATH}"
-
-REM When --enable_runfiles, we should be able to locate buildifier directly through symlink.
-set "buildifier_path=%BUILDIFIER_SHORT_PATH:/=\%"
-
-REM Find the runfiles manifest. Tests also use it to resolve the workspace.
-set "manifest_path="
-for %%M in ("%RUNFILES_MANIFEST_FILE%" "%~f0.runfiles_manifest" "%~f0.exe.runfiles_manifest" "MANIFEST" "..\MANIFEST") do (
-    if not defined manifest_path if exist "%%~M" set "manifest_path=%%~M"
-)
-
-REM Otherwise, locate the buildifier through the runfiles manifest.
-if exist "%buildifier_path%" goto buildifier_found
-if not defined manifest_path (
-    echo A MANIFEST file cannot be found
-    exit /b 1
-)
-for /F "tokens=1,* delims= " %%F IN ('findstr /l /c:"buildifier.exe" "%manifest_path%"') DO set "buildifier_path=%%G"
-
-:buildifier_found
-for %%I in ("%buildifier_path%") do set "buildifier_path=%%~fsI"
-if not exist "%buildifier_path%" (
-    echo Failed to find buildifier at "%buildifier_path%"
-    exit /b 1
-)
-
-REM find the workspace directory in manifest.
-REM No good way in bat to read path of a symlink's target
-set "workspace_dir="
-if defined manifest_path for /F "tokens=1,* delims= " %%F IN ('findstr /l /c:"WORKSPACE" "%manifest_path%"') DO set "workspace_dir=%%~dpG"
-
-if defined BUILD_WORKSPACE_DIRECTORY goto build_workspace
-if defined TEST_WORKSPACE goto test_workspace
-echo Failed to find workspace to check
-exit /b 1
-
-:build_workspace
-REM Either a build, or a run/build inside a test.
-cd /d "%BUILD_WORKSPACE_DIRECTORY%" || exit /b 1
-goto workspace_found
-
-:test_workspace
-if not defined workspace_dir (
-    set "include_reparse_points=1"
-    goto workspace_found
-)
-cd /d "%workspace_dir%" || exit /b 1
-
-:workspace_found
-REM Keep discovered paths inside PowerShell so cmd.exe never reparses them.
-REM Walk the workspace without entering excluded directories, matching each
-REM path like find's -path.
-REM Process files in batches to stay below CreateProcess' command-line limit,
-REM merging per-batch diagnostics when JSON or SARIF output is requested.
-set "BUILDIFIER_EXECUTABLE=%buildifier_path%"
-powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
-    "$ErrorActionPreference = 'Stop';" ^
-    "$buildifierArgs = @({POWERSHELL_ARGS});" ^
-    "$files = @({SOURCE_FILES});" ^
-    "if ({SCAN_WORKSPACE}) {" ^
-        "$excludePatterns = @({POWERSHELL_EXCLUDE_PATTERNS});" ^
-        "$root = (Get-Location).Path;" ^
-        "$found = New-Object 'System.Collections.Generic.List[string]';" ^
-        "$pending = New-Object 'System.Collections.Generic.Stack[string]';" ^
-        "$pending.Push('');" ^
-        "while ($pending.Count -gt 0) {" ^
-            "$relativeDir = $pending.Pop();" ^
-            "foreach ($entry in [IO.DirectoryInfo]::new([IO.Path]::Combine($root, $relativeDir)).EnumerateFileSystemInfos()) {" ^
-                "if (-not $env:include_reparse_points -and ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue };" ^
-                "$relativePath = if ($relativeDir) { $relativeDir + '/' + $entry.Name } else { $entry.Name };" ^
-                "$excluded = $false;" ^
-                "foreach ($pattern in $excludePatterns) { if (('./' + $relativePath) -clike $pattern) { $excluded = $true; break } };" ^
-                "if ($excluded) { continue };" ^
-                "if ($entry.Attributes -band [IO.FileAttributes]::Directory) { $pending.Push($relativePath) }" ^
-                "elseif ($entry.Name -cmatch '^(BUILD|WORKSPACE|WORKSPACE\.bzlmod|WORKSPACE\.oss|BUILD\..*\.oss|WORKSPACE\..*\.oss)$|\.(bzl|sky|star|bazel|BUILD)$') { $found.Add($relativePath.Replace('/', '\')) }" ^
-            "}" ^
-        "};" ^
-        "$found.Sort([StringComparer]::Ordinal);" ^
-        "$files = @($found);" ^
-    "};" ^
-    "if ($files.Count -eq 0) { Write-Error 'Failed to find files to analyze'; exit 1 };" ^
-    "$jsonOutput = '{FORMAT}' -eq 'json';" ^
-    "$sarifOutput = '{FORMAT}' -eq 'sarif';" ^
-    "$sarifBase = $null;" ^
-    "$sarifRules = New-Object System.Collections.ArrayList;" ^
-    "$sarifRuleIndex = @{};" ^
-    "$sarifResults = New-Object System.Collections.ArrayList;" ^
-    "$exitCode = 0;" ^
-    "$jsonSuccess = $true;" ^
-    "$jsonFiles = @();" ^
-    "for ($i = 0; $i -lt $files.Count; $i += 100) {" ^
-        "$batch = @($files[$i..([Math]::Min($i + 99, $files.Count - 1))]);" ^
-        "if ($jsonOutput -or $sarifOutput) {" ^
-            "$batchOutput = & $env:BUILDIFIER_EXECUTABLE @buildifierArgs @batch;" ^
-            "if ($LASTEXITCODE -eq 0) {" ^
-                "$batchReport = ($batchOutput -join [Environment]::NewLine) | ConvertFrom-Json;" ^
-                "if ($jsonOutput) {" ^
-                    "$jsonSuccess = $jsonSuccess -and [bool]$batchReport.success;" ^
-                    "$jsonFiles += @($batchReport.files);" ^
-                "} else {" ^
-                    "if ($null -eq $sarifBase) { $sarifBase = $batchReport };" ^
-                    "$batchRules = @($batchReport.runs[0].tool.driver.rules);" ^
-                    "foreach ($rule in $batchRules) {" ^
-                        "if (-not $sarifRuleIndex.ContainsKey($rule.id)) {" ^
-                            "[void]$sarifRules.Add($rule);" ^
-                            "$sarifRuleIndex[$rule.id] = $sarifRules.Count - 1;" ^
-                        "}" ^
-                    "};" ^
-                    "foreach ($result in @($batchReport.runs[0].results)) {" ^
-                        "$result.ruleIndex = $sarifRuleIndex[$batchRules[$result.ruleIndex].id];" ^
-                        "[void]$sarifResults.Add($result);" ^
-                    "}" ^
-                "}" ^
-            "}" ^
-        "} else {" ^
-            "& $env:BUILDIFIER_EXECUTABLE @buildifierArgs @batch;" ^
-        "};" ^
-        "if ($exitCode -eq 0) { $exitCode = $LASTEXITCODE };" ^
-    "};" ^
-    "if ($jsonOutput -and $exitCode -eq 0) {" ^
-        "[ordered]@{ success = $jsonSuccess; files = [object[]]$jsonFiles } | ConvertTo-Json -Depth 10 -Compress:('{VERBOSE}' -ne 'true');" ^
-    "};" ^
-    "if ($sarifOutput -and $exitCode -eq 0 -and $null -ne $sarifBase) {" ^
-        "$sarifBase.runs[0].tool.driver.rules = $sarifRules.ToArray();" ^
-        "$sarifBase.runs[0].results = $sarifResults.ToArray();" ^
-        "$sarifBase | ConvertTo-Json -Depth 20 -Compress:('{VERBOSE}' -ne 'true');" ^
-    "};" ^
-    "exit $exitCode"
+set "BUILDIFIER_RUNNER=%~f0"
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:BUILDIFIER_RUNNER)))"
 exit /b %ERRORLEVEL%
+#>
+
+$ErrorActionPreference = 'Stop'
+$manifest = @(
+    $env:RUNFILES_MANIFEST_FILE
+    "$env:BUILDIFIER_RUNNER.runfiles_manifest"
+    "$env:BUILDIFIER_RUNNER.exe.runfiles_manifest"
+    "$env:BUILDIFIER_RUNNER.runfiles/MANIFEST"
+    if ($env:RUNFILES_DIR) { Join-Path $env:RUNFILES_DIR 'MANIFEST' }
+    if ($env:TEST_SRCDIR) { Join-Path $env:TEST_SRCDIR 'MANIFEST' }
+    'MANIFEST'
+    '../MANIFEST'
+) | Where-Object { $_ -and [IO.File]::Exists($_) } | Select-Object -First 1
+
+$runfiles = [Collections.Generic.Dictionary[string,string]]::new()
+if ($manifest) {
+    foreach ($line in [IO.File]::ReadLines($manifest)) {
+        # A leading space marks a manifest entry with escaped characters.
+        $escaped = $line.StartsWith(' ')
+        $key, $path = $line.TrimStart(' ') -split ' ', 2
+        if ($escaped) {
+            $key = $key.Replace('\s', ' ').Replace('\n', "`n").Replace('\b', '\')
+            $path = $path.Replace('\n', "`n").Replace('\b', '\')
+        }
+        $runfiles[$key] = if ($path) { $path } else { $key }
+    }
+}
+
+function Resolve-Runfile($shortPath) {
+    $key = if ($shortPath.StartsWith('../')) { $shortPath.Substring(3) } else { '{WORKSPACE_NAME}/' + $shortPath }
+    if ($runfiles.ContainsKey($key)) { return [IO.Path]::GetFullPath($runfiles[$key]) }
+    if ([IO.File]::Exists($shortPath)) { return [IO.Path]::GetFullPath($shortPath) }
+    throw "Unable to locate runfile: $key"
+}
+
+$buildifier = Resolve-Runfile {POWERSHELL_BUILDIFIER}
+$buildifierArgs = @({POWERSHELL_ARGS})
+if ({POWERSHELL_ADD_TABLES}) {
+    $buildifierArgs += '-add_tables=' + (Resolve-Runfile {POWERSHELL_ADD_TABLES})
+}
+$files = @({SOURCE_FILES})
+if ($env:BUILD_WORKSPACE_DIRECTORY) {
+    Set-Location -LiteralPath $env:BUILD_WORKSPACE_DIRECTORY
+} elseif (!$env:TEST_WORKSPACE) {
+    throw 'Failed to find workspace to check'
+} elseif ({POWERSHELL_WORKSPACE}) {
+    Set-Location -LiteralPath (Split-Path -Parent (Resolve-Runfile {POWERSHELL_WORKSPACE}))
+}
+
+if ({SCAN_WORKSPACE}) {
+    $excludePatterns = @({POWERSHELL_EXCLUDE_PATTERNS})
+    $root = (Get-Location).Path
+    $found = New-Object 'System.Collections.Generic.List[string]'
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push('')
+    while ($pending.Count -gt 0) {
+        $relativeDir = $pending.Pop()
+        foreach ($entry in [IO.DirectoryInfo]::new([IO.Path]::Combine($root, $relativeDir)).EnumerateFileSystemInfos()) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $relativePath = if ($relativeDir) { $relativeDir + '/' + $entry.Name } else { $entry.Name }
+            $excluded = $false
+            foreach ($pattern in $excludePatterns) { if (('./' + $relativePath) -clike $pattern) { $excluded = $true; break } }
+            if ($excluded) { continue }
+            if ($entry.Attributes -band [IO.FileAttributes]::Directory) { $pending.Push($relativePath) }
+            elseif ($entry.Name -cmatch '^(BUILD|WORKSPACE|WORKSPACE\.bzlmod|WORKSPACE\.oss|BUILD\..*\.oss|WORKSPACE\..*\.oss)$|\.(bzl|sky|star|bazel|BUILD)$') { $found.Add($relativePath.Replace('/', '\')) }
+        }
+    }
+    $found.Sort([StringComparer]::Ordinal)
+    $files = @($found)
+    if ($files.Count -eq 0) { throw 'Failed to find files to analyze' }
+} else {
+    $files = @(foreach ($file in $files) {
+        if (Test-Path -LiteralPath $file -PathType Leaf) { $file.Replace('/', '\') } else { Resolve-Runfile $file }
+    })
+    if ($files.Count -eq 0) { exit 0 }
+}
+
+$jsonOutput = '{FORMAT}' -eq 'json'
+$sarifOutput = '{FORMAT}' -eq 'sarif'
+$sarifBase = $null
+$sarifRules = New-Object System.Collections.ArrayList
+$sarifRuleIndex = @{}
+$sarifResults = New-Object System.Collections.ArrayList
+$exitCode = 0
+$jsonSuccess = $true
+$jsonFiles = @()
+for ($i = 0; $i -lt $files.Count; $i += 100) {
+    $batch = @($files[$i..([Math]::Min($i + 99, $files.Count - 1))])
+    if ($jsonOutput -or $sarifOutput) {
+        $batchOutput = & $buildifier @buildifierArgs @batch
+        if ($LASTEXITCODE -eq 0) {
+            $batchReport = ($batchOutput -join [Environment]::NewLine) | ConvertFrom-Json
+            if ($jsonOutput) {
+                $jsonSuccess = $jsonSuccess -and [bool]$batchReport.success
+                $jsonFiles += @($batchReport.files)
+            } else {
+                if ($null -eq $sarifBase) { $sarifBase = $batchReport }
+                $batchRules = @($batchReport.runs[0].tool.driver.rules)
+                foreach ($rule in $batchRules) {
+                    if (-not $sarifRuleIndex.ContainsKey($rule.id)) {
+                        [void]$sarifRules.Add($rule)
+                        $sarifRuleIndex[$rule.id] = $sarifRules.Count - 1
+                    }
+                }
+                foreach ($result in @($batchReport.runs[0].results)) {
+                    $result.ruleIndex = $sarifRuleIndex[$batchRules[$result.ruleIndex].id]
+                    [void]$sarifResults.Add($result)
+                }
+            }
+        }
+    } else {
+        & $buildifier @buildifierArgs @batch
+    }
+    if ($exitCode -eq 0) { $exitCode = $LASTEXITCODE }
+}
+if ($jsonOutput -and $exitCode -eq 0) {
+    [ordered]@{ success = $jsonSuccess; files = [object[]]$jsonFiles } | ConvertTo-Json -Depth 10 -Compress:('{VERBOSE}' -ne 'true')
+}
+if ($sarifOutput -and $exitCode -eq 0 -and $null -ne $sarifBase) {
+    $sarifBase.runs[0].tool.driver.rules = $sarifRules.ToArray()
+    $sarifBase.runs[0].results = $sarifResults.ToArray()
+    $sarifBase | ConvertTo-Json -Depth 20 -Compress:('{VERBOSE}' -ne 'true')
+}
+exit $exitCode
